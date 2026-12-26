@@ -25,14 +25,19 @@ This GitHub repository contains a real-time embedded systems project for the ENG
 - **Fall Detection** — The IMU compares the wearer's tilt with their starting position. A change of 60° or more counts as a fall.
 - **Haptic Feedback** — One vibration motor runs continuously while an obstacle is within 1 m and stops when the path is clear.
 - **Audio Alerts** — A buzzer pulses once at startup and sounds continuously after a fall.
-- **Startup Check** — Pulses the buzzer and motor, and checks that the LiDAR port is available.
 
 
 
 ### Cloning
 
 ```bash
-git clone https://github.com/akshayabhavika153/ENG5220-Real-Time-Embedded-Programming_Haptic_Navigation_Vest.git
+git clone --recursive https://github.com/akshayabhavika153/ENG5220-Real-Time-Embedded-Programming_Haptic_Navigation_Vest.git
+```
+
+If submodules do not download:
+
+```bash
+git submodule update --init --recursive
 ```
 
 ### Libraries
@@ -77,15 +82,13 @@ Full project documentation can be found in the `/docs` folder:
 - Risk_safety_ethics
 - deomo_script
 - progress_log
-
-Some of these documents describe the original design, which included three motors and stair detection.
  
 
 ## Classes Within this GitHub
 
 ### /src/main
 
-The main.cpp file is the entry point of the system. It runs the startup check, creates the sensor, logic and output modules, and connects them with callbacks. The LiDAR and IMU then run in their own threads until the program is stopped with Ctrl+C.
+The main.cpp file acts as the central entry point of the system, responsible for initialising all modules and starting the program. It sets up components such as sensors, navigation logic, and event handlers, ensuring they are correctly connected. It then runs the main execution loop, allowing the system to operate continuously and respond to real-time events.
 
 ### /src/LidarSensor
 
@@ -109,7 +112,7 @@ Checks the battery percentage every 5 seconds and reports a low battery below 20
 
 ### /src/EmergencyController
 
-Handles a detected fall. It starts the continuous buzzer and prints a "Help needed" message to the terminal. It runs in a separate thread so the sensors are not held up.
+The emergency controller manages critical situations such as fall detection by prioritising high-risk events over normal operation. It overrides other system functions to ensure immediate response when an emergency is detected. This ensures user safety by triggering alerts and maintaining control during critical conditions.
 
 ### /src/NavigationLogic
 
@@ -117,31 +120,23 @@ Checks each LiDAR distance. Readings below 0.05 m or above 12 m are rejected and
 
 ### /src/ProrityManager
 
-Receives events from the sensor threads and decides which output runs, using a mutex to stay thread-safe. A fall stops the motor and starts the emergency response. After a fall, new obstacle events are ignored until the program is restarted.
+The Priority Manager handles incoming events by assigning and comparing their priority levels. It ensures that critical events, such as emergencies, override normal system operations. This allows the system to respond quickly and appropriately to the most important situations.
 
 ### /src/SensorHealth 
 
 Watches the time of the last distance reading and reports an error if a sensor stops sending data. This module is written but not yet connected in main.cpp.
 
-### /src/SystemAlertController
-
-Turns low battery and sensor error events into terminal messages and buzzer patterns. This module is written but not yet connected in main.cpp.
-
-### /src/StartupSelfTest
-
-Runs once at startup. It pulses the buzzer and motor, and checks that the LiDAR serial port exists.
-
 ## Include
-The `/include` folder contains one header file for each module, plus CommonTypes.hpp, which defines the shared types for directions, alert levels, events and priorities.
+The include.txt file lists all required header files and dependencies used in the project. It helps organise and document which components are needed for successful compilation. This ensures consistency and simplifies project setup.
 
 ### IMUSensor.hpp
-Declares the IMUSensor class: starting and stopping the sensor thread, reading acceleration, and detecting falls from the change in orientation.
+The IMUSensor.hpp file defines the interface for interacting with the IMU (Inertial Measurement Unit) sensor. It provides methods to read motion and orientation data such as acceleration and angular movement. This allows the system to detect motion-related events and support features like fall detection.
 
 ### NavigationLogic.hpp
-Declares the NavigationLogic class, which turns distance readings into alert levels and sends them on as events.
+The NavigationLogic.hpp file declares the functions and structures used for processing sensor data and determining navigation decisions. It defines how obstacle distances and directions are interpreted into alert levels or actions. This serves as the core interface for the navigation system.
 
 ### PriorityManager.hpp
-Declares the PriorityManager class, which receives events and passes them to the navigation, emergency and system outputs.
+The PriorityManager.hpp file defines the interface for managing event priorities within the system. It includes declarations for handling events and ensuring that critical situations override normal operations. This helps maintain proper control flow in real-time conditions.
 
 
 ## User Case UML Diagram
@@ -154,7 +149,6 @@ The system starts, runs its startup check and opens the LiDAR and IMU. The LiDAR
 ## Circuit Diagram
 
 In the current code, the LiDAR uses the serial port (`/dev/serial0`), the IMU uses I2C (address `0x6A`), the motor uses a DRV2605L driver on I2C (address `0x5A`), and the buzzer uses GPIO 18. The Raspberry Pi is the central controller. The diagram shows the original design with three motors.
-
 <img width="992" height="780" alt="image" src="https://github.com/user-attachments/assets/4051f633-49ef-4d8f-8730-274825d0f278" />
 
 
@@ -191,11 +185,7 @@ This project is licensed under the [GPL-3.0 License](LICENSE).
 
 ## Future Work
 
-- Connect the battery, sensor health and system alert modules in main.cpp.
-- Let the system return to normal after a fall alert without a restart.
-- Add automated tests.
-- Add left and right motors for directional warnings, and stair detection.
-- Reduce false fall alerts, since falls are currently detected by tilt alone.
+- Refine sensor fusion to reduce false-positive fall detections.
 - Add PWM-based vibration intensity control instead of simple on/off.
 - Design a custom PCB to replace the breadboard wiring.
 - Investigate adding a second LiDAR sensor for wider field of view.
