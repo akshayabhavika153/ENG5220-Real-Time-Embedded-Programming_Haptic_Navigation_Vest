@@ -141,14 +141,14 @@ The PriorityManager.hpp file defines the interface for managing event priorities
 
 ## User Case UML Diagram
 
-The system starts, runs its startup check and opens the LiDAR and IMU. The LiDAR thread reads distance while the IMU thread reads motion. Obstacles within 1 m turn on the motor, and a fall turns on the buzzer. The diagram shows the original design.
+The system starts, runs its startup check and opens the LiDAR and IMU. The LiDAR thread reads distance while the IMU thread reads motion. Obstacles within 1 m turn on the motor, and a fall turns on the buzzer.
 
 <img width="422" height="591" alt="image" src="https://github.com/user-attachments/assets/e83d11a8-f06c-4686-8f68-3b39aee1df9d" />
 
 
 ## Circuit Diagram
 
-In the current code, the LiDAR uses the serial port (`/dev/serial0`), the IMU uses I2C (address `0x6A`), the motor uses a DRV2605L driver on I2C (address `0x5A`), and the buzzer uses GPIO 18. The Raspberry Pi is the central controller. The diagram shows the original design with three motors.
+The LiDAR uses the serial port (`/dev/serial0`), the IMU uses I2C (address `0x6A`), the motor uses a DRV2605L driver on I2C (address `0x5A`), and the buzzer uses GPIO 18. The Raspberry Pi is the central controller.
 <img width="992" height="780" alt="image" src="https://github.com/user-attachments/assets/4051f633-49ef-4d8f-8730-274825d0f278" />
 
 
