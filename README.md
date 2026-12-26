@@ -1,213 +1,133 @@
-# Haptic Navigation Vest — Real-Time Wearable Obstacle Detection
+# Haptic Navigation Vest
 
-This GitHub repository contains a real-time embedded systems project for the ENG5220 course at the University of Glasgow. The Haptic Navigation Vest is designed to help visually impaired individuals navigate safely using LiDAR-based obstacle detection, IMU-based fall/stair detection, and haptic (vibration) + audio feedback.
+C++17 software for a vest that helps visually impaired people avoid obstacles. It runs on a Raspberry Pi, reads a front-facing LiDAR and a motion sensor, vibrates a motor when something is within 1 metre, and sounds a buzzer when the wearer falls.
 
-## Table of Contents
+This was a five-person group project for ENG5220 Real-Time Embedded Programming at the University of Glasgow. This README describes what the code in this repository does today.
 
-- [Features](#features)
-- [Building](#building)
-- [Documentation](#Documentation)
-- [Classes Within this GitHub](#classes-within-this-github)
-- [User Case UML Diagram](#user-case-uml-diagram)
-- [Circuit Diagram](#circuit-diagram)
-- [Latency](#latency)
-- [Acknowledgements](#acknowledgements)
-- [Authors & Contributions](#authors-and-contributions)
-- [License](#license)
-- [Future Work](#future-work)
-- [Instagram](#Instagram)
-- [Hardware](#Hardware)
-- [Report](#Report)
+## What it does
 
-## Features
+- **Obstacle warning.** The motor vibrates continuously when the LiDAR reads 1.0 m or less, and stops when the reading goes above 1.0 m. Readings below 0.05 m or above 12 m are rejected and also stop the motor.
+- **Fall detection.** The program saves the wearer's starting orientation from the accelerometer. A tilt of 60° or more from that position counts as a fall.
+- **Fall alarm.** A fall stops the motor, starts the buzzer and prints a "Help needed" message to the terminal.
+- **Startup check.** The buzzer and motor each pulse once, and the program checks that the LiDAR serial port exists.
+- **Reconnecting.** If either sensor can't be opened or stops responding, its thread keeps trying to reopen it.
 
-- **Obstacle Detection** — LiDAR sensor detects objects in the user's path (up to ~3 m range).
-- **Fall Detection** — IMU detects sudden free-fall or high-g impact events.
-- **Stair / Cliff Detection** — Pitch angle analysis from the accelerometer flags elevation changes.
-- **Haptic Feedback** — 3 vibration motors mounted on the vest give directional warnings.
-- **Audio Alerts** — Buzzer sounds for critical hazards (falls, very close obstacles).
+## How it works
 
-
-
-### Cloning
-
-```bash
-git clone --recursive https://github.com/akshayabhavika153/ENG5220-Real-Time-Embedded-Programming_Haptic_Navigation_Vest.git
+```mermaid
+flowchart LR
+    L[LidarSensor<br/>thread] -->|distance| N[NavigationLogic]
+    N -->|obstacle event| P[PriorityManager]
+    I[IMUSensor<br/>thread] -->|fall event| P
+    P -->|vibrate or stop| H[HapticController]
+    P -->|fall| E[EmergencyController<br/>thread]
+    H --> S1[hvest_haptic_single.sh]
+    E --> S2[hvest_audio.sh]
 ```
 
-If submodules do not download:
+Each sensor runs in its own thread and passes data on through callbacks. `PriorityManager` uses a mutex because both threads call it. Once it receives a fall, it ignores every later event, so obstacle warnings can't interrupt the alarm.
 
-```bash
-git submodule update --init --recursive
-```
+The C++ code doesn't drive the pins itself. It runs shell commands taken from environment variables, and the scripts in `scripts/` control the motor and buzzer. If a motor command isn't set, the program prints the action instead, which lets you run it without a motor connected.
 
-### Libraries
+## Code
+
+| File in `src/` | What it does |
+|---|---|
+| `main.cpp` | Creates the modules, connects their callbacks and runs until Ctrl+C |
+| `LidarSensor.cpp` | Reads 9-byte TF Mini S frames over serial at 115200 baud and checks each checksum |
+| `IMUSensor.cpp` | Reads LSM6DSOX acceleration over I2C about 50 times a second and detects falls by angle |
+| `NavigationLogic.cpp` | Rejects invalid distances and applies the 1 m rule |
+| `PriorityManager.cpp` | Decides which event reaches the outputs, with falls first |
+| `HapticController.cpp` | Turns an alert level into a motor command |
+| `AudioController.cpp` | Does the same for the buzzer, but `main.cpp` only calls it at shutdown |
+| `EmergencyController.cpp` | Runs the fall alarm |
+| `StartupSelfTest.cpp` | Runs the startup check |
+
+These three modules are written and compiled, but `main.cpp` doesn't use them yet:
+
+| File in `src/` | What it is for |
+|---|---|
+| `BatteryMonitor.cpp` | Checks the battery level every 5 seconds and reports below 20% and below 10% |
+| `SensorHealthMonitor.cpp` | Reports an error when a distance sensor stops sending data |
+| `SystemAlertController.cpp` | Turns battery and sensor errors into messages and buzzer patterns |
+
+## Build
+
+The code needs Linux, because it uses the Linux serial and I2C interfaces.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y cmake g++ libgpiod-dev libi2c-dev
+sudo apt-get install -y cmake build-essential gpiod i2c-tools
+
+git clone https://github.com/akshayabhavika153/ENG5220-Real-Time-Embedded-Programming_Haptic_Navigation_Vest.git
+cd ENG5220-Real-Time-Embedded-Programming_Haptic_Navigation_Vest
+cmake -S . -B build
+cmake --build build
 ```
 
-## Building
+The scripts use the `gpioset` options from libgpiod version 2.
+
+## Run
+
+With the sensors, motor and buzzer connected:
 
 ```bash
-mkdir build && cd build
-cmake ..
-make
+chmod +x scripts/*.sh
+source scripts/export_hvest_env.sh
+./build/bin/vest_app
 ```
 
-### Running Software Tests
+To start it without any hardware, run only the last command. It will report that the sensors are missing and keep retrying. Press Ctrl+C to stop.
 
-```bash
-cd build
-make test
-# or for verbose output:
-ctest --verbose
-```
+| Variable | Default | Sets |
+|---|---|---|
+| `HVEST_LIDAR_DEVICE` | `/dev/serial0` | LiDAR serial port |
+| `HVEST_IMU_I2C_DEVICE` | `/dev/i2c-1` | I2C bus for the motion sensor |
+| `HVEST_IMU_ADDR` | `0x6A` | I2C address of the motion sensor |
+| `HVEST_IMU_LOG_ANGLE` | on | Set to `0` to stop printing the tilt angle |
+| `HVEST_HAPTIC_BACKEND` | `drv2605l` | Motor driver: `drv2605l` or `gpio` |
+| `HVEST_MOTOR_LINE` | `23` | Motor GPIO line, for the `gpio` option |
+| `HVEST_BUZZER_LINE` | `18` | Buzzer GPIO line |
+
+## Known issues
+
+- After a fall, the program ignores new obstacles until it is restarted.
+- The fall alarm doesn't turn itself off, even when the program closes. Run `./scripts/hvest_audio.sh stop` to silence it.
+- Falls are judged by tilt alone, so lying down or bending far forward can trigger the alarm.
+- The startup message says falls trigger at 90°. The code uses 60°.
+- `run_single_hardware_mode.sh` and `run_hvest_hardware_observe.sh` look for the program in the wrong folder. Set `HVEST_APP_BIN` to the full path of `vest_app` before using them.
+- There are no automated tests.
+
+## Future work
+
+- Connect the battery, sensor health and system alert modules in `main.cpp`.
+- Add a way to clear the fall alarm and return to normal warnings.
+- Add unit tests for the distance rule, fall detection and event priority.
+- Control the motor and buzzer from C++ instead of shell scripts.
+- Add stronger warnings as obstacles get closer, and left and right motors for direction.
+- Detect stairs and drops.
+
 ## Documentation
-Full project documentation can be found in the `/docs` folder:
 
-- Project_overview
-- Problem_statement
-- Requirement
-- System_Architecture
-- Hardware_design
-- Sesnor_selection
-- Realtime_software_design
-- Algorithm
-- Testing_plan
-- Risk_safety_ethics
-- deomo_script
-- progress_log
- 
+The [`docs`](docs/Index.md) folder holds the team's planning and design notes. Some of them describe planned features, such as three motors and stair detection, that aren't in the code.
 
-## Classes Within this GitHub
+- [Project report](https://gla-my.sharepoint.com/:b:/g/personal/3129723a_student_gla_ac_uk/IQBv5vHlsm6dQ6tLBdSN29omAUG6LghDywNdJCTIIJoPhVc?e=TMYyrw)
+- [Project Instagram](https://www.instagram.com/haptic_navigation_vest?igsh=eHllaTFvbmg0Ym52)
 
-### /src/main
+## Team
 
-The main.cpp file acts as the central entry point of the system, responsible for initialising all modules and starting the program. It sets up components such as sensors, navigation logic, and event handlers, ensuring they are correctly connected. It then runs the main execution loop, allowing the system to operate continuously and respond to real-time events.
+Who added each source file, from the commit history:
 
-### /src/LidarSensor
+| Name | Files |
+|---|---|
+| Akshaya Bhavika Banda | `BatteryMonitor.cpp`, `SensorHealthMonitor.cpp`, `SystemAlertController.cpp`, `CMakeLists.txt` |
+| Mandasmitha | `IMUSensor.cpp`, `NavigationLogic.cpp`, `StartupSelfTest.cpp`, `EmergencyController.cpp` (with Bibid) |
+| Abhinav | `main.cpp`, `LidarSensor.cpp`, most of the header files, script updates |
+| Harris | `HapticController.cpp`, `AudioController.cpp`, the scripts |
+| Bibid | `PriorityManager.cpp`, `EmergencyController.cpp` (with Mandasmitha) |
 
-I2C driver for the LiDAR distance sensor. Reads distance measurements in a background thread using blocking I/O and fires callbacks to subscribers when new data arrives.
-
-### /src/IMUSensor
-
-I2C driver for the MPU6050 IMU. Samples accelerometer and gyroscope data at ~100 Hz in its own thread and delivers readings through a callback interface.
-
-### /src/HapticController
-
-Controls 3 ERM vibration motors via GPIO. Accepts a hazard level and maps it to a vibration pattern (centre-only for distant obstacles, all motors for close/critical).
-
-### /src/audioControler
-
-Drives a piezo buzzer through a GPIO pin. Turned on for critical hazards and fall/stair events.
-
-### /src/BatteryMonitor
-
-The battery monitoring system tracks the device’s voltage level to ensure reliable operation. It continuously measures the battery and compares it against predefined thresholds to detect low or critical levels. When the battery is low, it triggers alerts or system actions to prevent sudden shutdown.
-
-### /src/EmergencyController
-
-The emergency controller manages critical situations such as fall detection by prioritising high-risk events over normal operation. It overrides other system functions to ensure immediate response when an emergency is detected. This ensures user safety by triggering alerts and maintaining control during critical conditions.
-
-### /src/NavigationLogic
-
-The Navigation Logic module processes sensor data to determine obstacle distance and direction. It uses classification and detection algorithms to decide the appropriate alert level or action. This enables the system to guide movement and respond safely to changes in the environment.
-
-### /src/ProrityManager
-
-The Priority Manager handles incoming events by assigning and comparing their priority levels. It ensures that critical events, such as emergencies, override normal system operations. This allows the system to respond quickly and appropriately to the most important situations.
-
-### /src/SensorHealth 
-
-The Sensor Health module monitors the status and reliability of sensor data. It validates readings to ensure they are within acceptable ranges and detects faults or errors. This helps maintain system accuracy by preventing invalid or noisy data from affecting decisions.
-
-## Include
-The include.txt file lists all required header files and dependencies used in the project. It helps organise and document which components are needed for successful compilation. This ensures consistency and simplifies project setup.
-
-### IMUSensor.hpp
-The IMUSensor.hpp file defines the interface for interacting with the IMU (Inertial Measurement Unit) sensor. It provides methods to read motion and orientation data such as acceleration and angular movement. This allows the system to detect motion-related events and support features like fall detection.
-
-### NavigationLogic.hpp
-The NavigationLogic.hpp file declares the functions and structures used for processing sensor data and determining navigation decisions. It defines how obstacle distances and directions are interpreted into alert levels or actions. This serves as the core interface for the navigation system.
-
-### PriorityManager.hpp
-The PriorityManager.hpp file defines the interface for managing event priorities within the system. It includes declarations for handling events and ensuring that critical situations override normal operations. This helps maintain proper control flow in real-time conditions.
-
-
-## User Case UML Diagram
-
-The system boots and initialises the LiDAR, IMU, motors, and sound sensor. The LiDAR thread continuously reads distance data while the IMU thread reads motion data. The decision engine fuses these inputs, classifies the hazard, and immediately activates the appropriate motors and buzzer. This loop runs continuously in real time.
-
-<img width="422" height="591" alt="image" src="https://github.com/user-attachments/assets/e83d11a8-f06c-4686-8f68-3b39aee1df9d" />
-
-
-## Circuit Diagram
-
-The LiDAR communicates over I2C, the IMU shares the same I2C bus at a different address, and the three vibration motors are driven via GPIO pins through a motor driver IC. The buzzer is driven directly from a GPIO pin. The Raspberry Pi serves as the central controller.
-<img width="992" height="780" alt="image" src="https://github.com/user-attachments/assets/4051f633-49ef-4d8f-8730-274825d0f278" />
-
-
-
-## Latency
-
-### LiDAR Sensor
-
-The LiDAR operates at ~10 Hz. Each blocking I2C read completes quickly, and the callback fires immediately after. Overall sensing latency is well under 100 ms per sample.
-
-### IMU Sensor
-
-The IMU runs at ~100 Hz. The I2C burst read of 14 bytes takes a fraction of a millisecond, keeping detection of falls and orientation changes responsive.
-
-### End-to-End
-
-The decision engine runs in the sensor callback context, so the delay from sensing to motor actuation is minimal. The full pipeline target is under 100 ms.
-
-## Acknowledgements
-
-We would like to thank **Dr. Bernd Porr** for supervising this project as part of the ENG5220 Real-Time Embedded Programming course at the University of Glasgow.
-
-## Authors
-
-- Akshaya Bhavika Banda
-- Mandasmitha
-- Bibid
-- Harris
-- Abhinav
+Thanks to **Dr. Bernd Porr**, who supervised the project.
 
 ## License
 
-This project is licensed under the [GPL-3.0 License](LICENSE).
-
-## Future Work
-
-- Refine sensor fusion to reduce false-positive fall detections.
-- Add PWM-based vibration intensity control instead of simple on/off.
-- Design a custom PCB to replace the breadboard wiring.
-- Investigate adding a second LiDAR sensor for wider field of view.
-
-## Instagram
-- ID: https://www.instagram.com/haptic_navigation_vest?igsh=eHllaTFvbmg0Ym52
-<img width="1080" height="1698" alt="image" src="https://github.com/user-attachments/assets/1c67158d-078b-46ac-b1e1-e715feacddff" />
-
-
-
-## Hardware
-- 3D print Design
-  <img width="828" height="756" alt="image" src="https://github.com/user-attachments/assets/aba070f3-3b38-480b-b59f-223845835edd" />
-  <img width="542" height="673" alt="image" src="https://github.com/user-attachments/assets/bb839c46-a518-453b-839f-be27412cf5ca" />
-  <img width="634" height="632" alt="image" src="https://github.com/user-attachments/assets/e813a9bb-acf4-490c-8ee5-431d7d8d413c" />
-  <img width="600" height="561" alt="image" src="https://github.com/user-attachments/assets/8331bc33-bdc9-4d1f-9dd5-e9684b8116a5" />
-  <img width="1313" height="1600" alt="image" src="https://github.com/user-attachments/assets/ce754cb7-be61-4f32-b373-d64355b8d3a3" />
-<img width="851" height="1024" alt="image" src="https://github.com/user-attachments/assets/fd9aba68-7edd-4667-8b8f-94327494d51f" />
-
-
-
-
-## Report
-https://gla-my.sharepoint.com/:b:/g/personal/3129723a_student_gla_ac_uk/IQBv5vHlsm6dQ6tLBdSN29omAUG6LghDywNdJCTIIJoPhVc?e=TMYyrw
-
-
-
-
+[GPL-3.0](LICENSE)
